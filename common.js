@@ -183,10 +183,23 @@
       if (!tool) { document.title = cfg.title; home(); } else { document.title = tool.name + ' · ' + cfg.title; mount(tool); }
     }
 
+    var GEM = '<svg viewBox="0 0 120 132" aria-hidden="true"><defs>' +
+      '<linearGradient id="gt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4faff"/><stop offset="1" stop-color="#b6d8ff"/></linearGradient>' +
+      '<linearGradient id="gl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9cc6fb"/><stop offset="1" stop-color="#5f93ef"/></linearGradient>' +
+      '<linearGradient id="gr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6fa9f6"/><stop offset="1" stop-color="#3a63d8"/></linearGradient></defs>' +
+      '<polygon points="60,6 110,34 60,62 10,34" fill="url(#gt)"/>' +
+      '<polygon points="10,34 60,62 60,124 10,94" fill="url(#gl)" opacity=".92"/>' +
+      '<polygon points="110,34 60,62 60,124 110,94" fill="url(#gr)" opacity=".92"/>' +
+      '<polygon points="60,62 85,48 85,104 60,118" fill="#fff" opacity=".18"/>' +
+      '<polyline points="10,34 60,62 110,34" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1.5"/>' +
+      '<line x1="60" y1="62" x2="60" y2="124" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/></svg>';
+
     function home() {
       app.appendChild(h('header', { class: 'top' },
         h('h1', {}, cfg.title),
-        h('p', { class: 'sub' }, cfg.subtitle)));
+        h('p', { class: 'sub' }, cfg.subtitle),
+        h('div', { class: 'gem', html: GEM })));
+      app.appendChild(h('div', { class: 'sec' }, h('span', { class: 'spark' }, '✦'), 'Ferramentas'));
       var grid = h('div', { class: 'cards' });
       cfg.tools.forEach(function (t) {
         grid.appendChild(h('a', { class: 'card tool', href: '#/' + t.id },
@@ -197,7 +210,9 @@
           icon(t.icon), h('div', { class: 'grow' }, h('h2', {}, t.name, ' ', h('span', { class: 'badge' }, 'Em breve')), h('p', {}, t.desc))));
       });
       app.appendChild(grid);
-      app.appendChild(h('p', { class: 'privacy' }, 'Tudo é processado no seu navegador. Seus arquivos não são enviados para nenhum servidor.'));
+      app.appendChild(h('div', { class: 'foot' },
+        h('span', {}, 'Tudo é processado no seu navegador'),
+        h('span', {}, 'Seus arquivos não saem do seu computador')));
     }
 
     function mount(tool) {

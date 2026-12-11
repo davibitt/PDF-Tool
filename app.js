@@ -215,31 +215,87 @@
 
   /* ---------- 2.2 Dividir ---------- */
   var split = singleTool(async function (box, ctx, info) {
-    var mode = 'ranges', out = h('div');
+    var mode = 'ranges', out = h('div'), viewer = null, token = 0;
     var inp = h('input', { type: 'text', placeholder: 'Ex.: 1-5, 8-10', autocomplete: 'off' });
     var fieldR = C.field('Intervalos (cada um vira um arquivo)', inp);
     var radios = h('div', { class: 'radios' });
     [['ranges', 'Por intervalos / páginas'], ['each', 'Uma página por arquivo']].forEach(function (m) {
       radios.appendChild(h('label', { class: 'inline' }, h('input', { type: 'radio', name: 'smode', checked: m[0] === 'ranges', onchange: function () { mode = m[0]; fieldR.hidden = mode !== 'ranges'; } }), m[1]));
     });
+    var fixS = h('input', { type: 'text', placeholder: 'Ex.: 1-3 (capa e apresentação)', autocomplete: 'off', oninput: preview });
+    var fixE = h('input', { type: 'text', placeholder: 'Ex.: 500 (quarta capa)', autocomplete: 'off', oninput: preview });
+    var strip = h('div', { class: 'strip' }), fixMsg = h('div', { class: 'note' });
     var btn = h('button', { class: 'btn primary', onclick: run }, 'Dividir');
     var st = statusRow(btn);
-    box.append(h('div', { class: 'panel' }, radios, h('div', { style: 'margin-top:12px' }, fieldR),
-      h('div', { class: 'note' }, 'O documento tem ' + info.count + ' página(s). Ex.: "1-5, 8-10" gera dois arquivos; "3" gera um arquivo só com a página 3.')), st.el, out);
+    box.append(
+      h('div', { class: 'panel' }, radios, h('div', { style: 'margin-top:12px' }, fieldR),
+        h('div', { class: 'note' }, 'O documento tem ' + info.count + ' página(s). Ex.: "1-5, 8-10" gera dois arquivos; "3" gera um arquivo só com a página 3.')),
+      h('div', { class: 'panel' }, h('h3', {}, 'Páginas fixas (opcional)'),
+        h('div', { class: 'fields' }, C.field('No início de todos os arquivos', fixS), C.field('No fim de todos os arquivos', fixE)),
+        h('div', { class: 'note' }, 'Cada arquivo gerado fica assim: páginas do início → páginas do intervalo → páginas do fim. Informe o número das páginas fixas deste PDF (capa, apresentação da empresa, quarta capa…). Se uma página fixa estiver dentro de um intervalo, ela é retirada dele automaticamente, para não repetir.'),
+        strip, fixMsg),
+      st.el, out);
+
+    function fixed(val) {
+      if (!val.trim()) return [];
+      var seen = {};
+      return parseRanges(val, info.count).filter(function (p) { return seen[p] ? false : (seen[p] = 1); });
+    }
+    async function preview() {
+      var my = ++token, a, e;
+      try { a = fixed(fixS.value); e = fixed(fixE.value); fixMsg.textContent = ''; fixMsg.className = 'note'; }
+      catch (er) { fixMsg.textContent = er.message; fixMsg.className = 'note warn'; strip.innerHTML = ''; return; }
+      var dup = a.filter(function (p) { return e.indexOf(p) >= 0; });
+      if (dup.length) { fixMsg.textContent = 'A página ' + dup[0] + ' está no início e no fim ao mesmo tempo.'; fixMsg.className = 'note warn'; }
+      strip.innerHTML = '';
+      if (!a.length && !e.length) return;
+      try { viewer = viewer || await openViewer(info, ctx); } catch (er) { return; }
+      if (my !== token) return;
+      var groups = [['Início', a], ['Fim', e]];
+      for (var g = 0; g < groups.length; g++) {
+        if (!groups[g][1].length) continue;
+        if (my !== token) return;
+        var col = h('div', { class: 'stripgrp' }, h('div', { class: 'lbl' }, groups[g][0]));
+        var row = h('div', { class: 'striprow' }); col.appendChild(row); strip.appendChild(col);
+        for (var i = 0; i < Math.min(groups[g][1].length, 10); i++) {
+          var n = groups[g][1][i], cell = h('div', { class: 'pg mini' }, h('div', { class: 'box' }), h('div', { class: 'lab' }, String(n)));
+          row.appendChild(cell);
+          try {
+            var r = await renderPage(viewer, n, 72);
+            if (my !== token) return;
+            cell.querySelector('.box').appendChild(r.canvas);
+          } catch (er) { /* sem miniatura */ }
+        }
+        if (groups[g][1].length > 10) row.appendChild(h('div', { class: 'hint' }, '+' + (groups[g][1].length - 10)));
+      }
+    }
 
     function run() {
       out.innerHTML = '';
       guarded(ctx, btn, st.status, async function () {
+        var fs = fixed(fixS.value), fe = fixed(fixE.value), fx = {};
+        fs.concat(fe).forEach(function (p) { fx[p] = 1; });
         var groups;
-        if (mode === 'each') groups = Array.apply(null, { length: info.count }).map(function (_, k) { return { label: String(k + 1), pages: [k + 1], one: true }; });
-        else groups = parseGroups(inp.value, info.count);
-        var base = C.baseName(info.name), files = [];
+        if (mode === 'each') {
+          groups = [];
+          for (var k = 1; k <= info.count; k++) if (!fx[k]) groups.push({ label: String(k), pages: [k], one: true });
+          if (!groups.length) throw new Error('Não sobrou nenhuma página além das fixas.');
+        } else {
+          groups = parseGroups(inp.value, info.count).map(function (g) {
+            var pages = g.pages.filter(function (p) { return !fx[p]; });
+            if (!pages.length) throw new Error('O intervalo "' + g.label + '" só tem páginas fixas.');
+            return { label: g.label, pages: pages, one: g.pages.length === 1 };
+          });
+        }
+        var base = C.baseName(info.name), files = [], fixedN = fs.length + fe.length;
         for (var i = 0; i < groups.length; i++) {
           var d = await PDFDocument.create();
-          var pages = await d.copyPages(info.doc, groups[i].pages.map(function (p) { return p - 1; }));
+          var idx = fs.concat(groups[i].pages, fe).map(function (p) { return p - 1; });
+          var pages = await d.copyPages(info.doc, idx);
           pages.forEach(function (p) { d.addPage(p); });
-          files.push({ name: base + (groups[i].one || groups[i].pages.length === 1 ? '-pagina-' : '-paginas-') + groups[i].label + '.pdf', blob: await saveBlob(d), info: pages.length + ' página(s)' });
-          if (i % 5 === 0) { st.status.textContent = 'Processando ' + (i + 1) + ' de ' + groups.length + '…'; await C.tick(); }
+          files.push({ name: base + (groups[i].one ? '-pagina-' : '-paginas-') + groups[i].label + '.pdf', blob: await saveBlob(d),
+            info: pages.length + ' página(s)' + (fixedN ? ' (' + fixedN + ' fixa(s) + ' + groups[i].pages.length + ' de conteúdo)' : '') });
+          if (i % 3 === 0) { st.status.textContent = 'Processando ' + (i + 1) + ' de ' + groups.length + '…'; await C.tick(); }
         }
         out.appendChild(C.resultsList(files, base + '-dividido.zip'));
         st.status.textContent = files.length + ' arquivo(s) gerado(s).'; st.status.className = 'status ok';
